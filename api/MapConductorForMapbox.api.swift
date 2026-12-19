@@ -11,22 +11,22 @@ import UIKit
 import _Concurrency
 import _StringProcessing
 import _SwiftConcurrencyShims
-extension MapConductorCore::MapCameraPosition {
+extension MapConductorFoundation::MapCameraPosition {
   final public func toMapboxCameraOptions() -> MapboxCoreMaps::CameraOptions
   final public func adjustedZoomForMapbox() -> Swift::Double
 }
 extension MapboxCoreMaps::CameraState {
-  public func toMapCameraPosition(logicalTiltHint: Swift::Double? = nil, visibleRegion: MapConductorCore::VisibleRegion? = nil) -> MapConductorCore::MapCameraPosition
+  public func toMapCameraPosition(logicalTiltHint: Swift::Double? = nil, visibleRegion: MapConductorFoundation::VisibleRegion? = nil) -> MapConductorFoundation::MapCameraPosition
 }
-public protocol MapboxMapDesignTypeProtocol : MapConductorCore::MapDesignTypeProtocol where Self.Identifier == Swift::String {
+public protocol MapboxMapDesignTypeProtocol : MapConductorFoundation::MapDesignTypeProtocol where Self.Identifier == Swift::String {
   var styleURI: Swift::String { get }
 }
 public typealias MapboxMapDesignType = any MapConductorForMapbox::MapboxMapDesignTypeProtocol
 public struct MapboxMapDesign : MapConductorForMapbox::MapboxMapDesignTypeProtocol, Swift::Hashable {
   public let id: Swift::String
   public let styleURI: Swift::String
-  public let attributionRules: [MapConductorCore::AttributionRule]
-  public init(id: Swift::String, styleURI: Swift::String, attributionRules: [MapConductorCore::AttributionRule] = [])
+  public let attributionRules: [MapConductorFoundation::AttributionRule]
+  public init(id: Swift::String, styleURI: Swift::String, attributionRules: [MapConductorFoundation::AttributionRule] = [])
   public func getValue() -> Swift::String
   public static let None: MapConductorForMapbox::MapboxMapDesign
   public static let Standard: MapConductorForMapbox::MapboxMapDesign
@@ -48,7 +48,7 @@ public struct MapboxMapDesign : MapConductorForMapbox::MapboxMapDesignTypeProtoc
   }
 }
 @_Concurrency::MainActor @preconcurrency public struct MapboxMapView : SwiftUICore::View {
-  @_Concurrency::MainActor @preconcurrency public init(state: MapConductorForMapbox::MapboxViewState, projection: MapConductorCore::MapProjection = .mercator, cameraRestriction: MapConductorCore::CameraRestriction? = nil, onMapLoaded: MapConductorCore::OnMapLoadedHandler<MapConductorForMapbox::MapboxViewState>? = nil, onMapClick: MapConductorCore::OnMapEventHandler? = nil, onMapLongClick: MapConductorCore::OnMapEventHandler? = nil, onCameraMoveStart: MapConductorCore::OnCameraMoveHandler? = nil, onCameraMove: MapConductorCore::OnCameraMoveHandler? = nil, onCameraMoveEnd: MapConductorCore::OnCameraMoveHandler? = nil, sdkInitialize: (() -> Swift::Void)? = nil, style: (any MapConductorCore::MapViewStyle)? = nil, onStyleDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, @MapConductorCore::MapViewContentBuilder content: @escaping () -> MapConductorCore::MapViewContent = { MapViewContent() })
+  @_Concurrency::MainActor @preconcurrency public init(state: MapConductorForMapbox::MapboxViewState, projection: MapConductorFoundation::MapProjection = .mercator, cameraRestriction: MapConductorFoundation::CameraRestriction? = nil, onMapLoaded: MapConductorFoundation::OnMapLoadedHandler<MapConductorForMapbox::MapboxViewState>? = nil, onMapClick: MapConductorFoundation::OnMapEventHandler? = nil, onMapLongClick: MapConductorFoundation::OnMapEventHandler? = nil, onCameraMoveStart: MapConductorFoundation::OnCameraMoveHandler? = nil, onCameraMove: MapConductorFoundation::OnCameraMoveHandler? = nil, onCameraMoveEnd: MapConductorFoundation::OnCameraMoveHandler? = nil, sdkInitialize: (() -> Swift::Void)? = nil, style: (any MapConductorFoundation::MapViewStyle)? = nil, onStyleDiagnostics: (([Swift::String]) -> Swift::Void)? = nil, @MapConductorSwiftUI::MapViewContentBuilder content: @escaping () -> MapConductorSwiftUI::MapViewContent = { MapViewContent() })
   @_Concurrency::MainActor @preconcurrency public var body: some SwiftUICore::View {
     get
   }
@@ -59,7 +59,7 @@ public typealias MapboxActualMarker = MapboxMaps::Feature
 public typealias MapboxActualPolyline = [MapboxMaps::Feature]
 public typealias MapboxActualCircle = MapboxMaps::Feature
 public typealias MapboxActualPolygon = [MapboxMaps::Feature]
-final public class MapboxViewState : MapConductorCore::MapViewState<MapConductorForMapbox::MapboxMapDesignType> {
+final public class MapboxViewState : MapConductorFoundation::MapViewState<MapConductorForMapbox::MapboxMapDesignType> {
   final public var mapViewHolder: MapConductorForMapbox::MapboxMapViewHolder? {
     get
   }
@@ -67,31 +67,31 @@ final public class MapboxViewState : MapConductorCore::MapViewState<MapConductor
     get
     set
   }
-  public init(id: Swift::String, mapDesignType: MapConductorForMapbox::MapboxMapDesignType = MapboxMapDesign.Standard, cameraPosition: MapConductorCore::MapCameraPosition = .Default, uiSettings: MapConductorCore::MapUISettings = MapUISettings())
-  convenience public init(mapDesignType: MapConductorForMapbox::MapboxMapDesignType = MapboxMapDesign.Standard, cameraPosition: MapConductorCore::MapCameraPosition = .Default, uiSettings: MapConductorCore::MapUISettings = MapUISettings())
-  override final public func getMapViewHolder() -> MapConductorCore::AnyMapViewHolder?
+  public init(id: Swift::String, mapDesignType: MapConductorForMapbox::MapboxMapDesignType = MapboxMapDesign.Standard, cameraPosition: MapConductorFoundation::MapCameraPosition = .Default, uiSettings: MapConductorFoundation::MapUISettings = MapUISettings())
+  convenience public init(mapDesignType: MapConductorForMapbox::MapboxMapDesignType = MapboxMapDesign.Standard, cameraPosition: MapConductorFoundation::MapCameraPosition = .Default, uiSettings: MapConductorFoundation::MapUISettings = MapUISettings())
+  override final public func getMapViewHolder() -> MapConductorFoundation::AnyMapViewHolder?
   @objc deinit
 }
-extension MapConductorCore::ZoomAltitudeConverterProtocol where Self == MapConductorForMapbox::MapboxZoomAltitudeConverter {
+extension MapConductorFoundation::ZoomAltitudeConverterProtocol where Self == MapConductorForMapbox::MapboxZoomAltitudeConverter {
   public static var mapbox: MapConductorForMapbox::MapboxZoomAltitudeConverter {
     get
   }
 }
-public class MapboxZoomAltitudeConverter : MapConductorCore::WebMercatorZoomAltitudeConverter {
+public class MapboxZoomAltitudeConverter : MapConductorFoundation::WebMercatorZoomAltitudeConverter {
   public init(zoom0Altitude: Swift::Double = AbstractZoomAltitudeConverter.defaultZoom0Altitude)
   public static func mapboxZoomToGoogleZoom(_ zoom: Swift::Double) -> Swift::Double
   public static func googleZoomToMapboxZoom(_ zoom: Swift::Double) -> Swift::Double
   @objc deinit
 }
-@_hasMissingDesignatedInitializers final public class MapboxMapViewHolder : MapConductorCore::MapViewHolderProtocol {
+@_hasMissingDesignatedInitializers final public class MapboxMapViewHolder : MapConductorFoundation::MapViewHolderProtocol {
   public typealias ActualMapView = MapboxMaps::MapView
   public typealias ActualMap = MapboxMaps::MapboxMap
   final public let mapView: MapboxMaps::MapView
   final public var map: MapboxMaps::MapboxMap {
     get
   }
-  final public func toScreenOffset(position: any MapConductorCore::GeoPointProtocol) -> CoreFoundation::CGPoint?
-  final public func fromScreenOffsetSync(offset: CoreFoundation::CGPoint) -> MapConductorCore::GeoPoint?
+  final public func toScreenOffset(position: any MapConductorFoundation::GeoPointProtocol) -> CoreFoundation::CGPoint?
+  final public func fromScreenOffsetSync(offset: CoreFoundation::CGPoint) -> MapConductorFoundation::GeoPoint?
   @objc deinit
 }
 extension MapConductorForMapbox::MapboxMapView : Swift::Sendable {}
