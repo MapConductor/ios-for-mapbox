@@ -1,4 +1,3 @@
-import Combine
 import CoreGraphics
 import CoreLocation
 import Foundation
@@ -14,8 +13,6 @@ final class MapboxMarkerController: AbstractMarkerController<Feature, MapboxMark
     /// an app that set `uiSettings.scrollGesture = false` keeps that setting.
     private var panEnabledBeforeDrag: Bool?
 
-    private var markerSubscriptions: [String: AnyCancellable] = [:]
-    private var markerStatesById: [String: MarkerState] = [:]
     /// スタイル読み込み待ちの取り込み。捨てずに保留し、`onStyleLoaded` で流す。
     /// 「なぜ待つ必要があるか」は `DeferredUntilReady` の説明にある（実測 51 秒の件）。
     private lazy var styleGate = DeferredUntilReady<[MarkerState]> { [weak self] states in
@@ -109,67 +106,6 @@ final class MapboxMarkerController: AbstractMarkerController<Feature, MapboxMark
         styleLoaded = true
         reportTiledAwaitingStyle()
         styleGate.markReady()
-    }
-
-    /// 同一一覧の再送を見抜く門番。詳細は型のコメントに。
-    private var syncIdentity = MarkerListIdentity()
-
-    func syncMarkers(_ markers: [Marker]) {
-        // 同じ一覧の再送は入口で帰す。SwiftUI はカメラが動くたびに body を
-        // 再評価し、そのたびに全マーカーがここへ来る。なぜそれが実害か
-        // （144k 件で操作の 89% が凍った）は core の MarkerListIdentity に。
-        guard syncIdentity.shouldProcess(markers) else {
-            refreshTileLayerIfNeeded()
-            return
-        }
-        let newIds = Set(markers.map { $0.id })
-        let oldIds = Set(markerStatesById.keys)
-
-        var newStatesById: [String: MarkerState] = [:]
-        newStatesById.reserveCapacity(markers.count)
-        var changedStateIds: [String] = []
-        changedStateIds.reserveCapacity(markers.count)
-        var shouldSyncList = oldIds != newIds
-
-        for marker in markers {
-            let state = marker.state
-            if let existing = markerStatesById[state.id], existing !== state {
-                markerSubscriptions[state.id]?.cancel()
-                markerSubscriptions.removeValue(forKey: state.id)
-                shouldSyncList = true
-                changedStateIds.append(state.id)
-            } else if markerStatesById[state.id] == nil {
-                shouldSyncList = true
-            }
-            newStatesById[state.id] = state
-        }
-
-        markerStatesById = newStatesById
-
-        // 準備前は「適用せずに最新を覚える」だけ。準備後は変化があったときだけ流す
-        // （MapLibre / MapTiler は毎回流すが、Mapbox はタイル描画で件数が桁違いになるため
-        //  変化なしの取り込みを避ける）。
-        let states = markers.map { $0.state }
-        if !styleGate.isReady {
-            styleGate.submit(states)
-        } else if shouldSyncList {
-            styleGate.submit(states)
-        } else {
-            refreshTileLayerIfNeeded()
-        }
-
-        for marker in markers {
-            subscribeToMarker(marker.state)
-        }
-        for id in changedStateIds {
-            onUpdateInfoBubble(id)
-        }
-
-        let removedIds = oldIds.subtracting(newIds)
-        for id in removedIds {
-            markerSubscriptions[id]?.cancel()
-            markerSubscriptions.removeValue(forKey: id)
-        }
     }
 
     override func find(position: any GeoPointProtocol) -> MarkerEntity<Feature>? {
@@ -267,6 +203,20 @@ final class MapboxMarkerController: AbstractMarkerController<Feature, MapboxMark
         default:
             return draggingMarkerId != nil
         }
+    }
+
+    /// The marker list, from the scope's marker collector (``MapViewBinder``),
+    /// whenever it changes; a change in place comes to `update(state:)`.
+    /// Before the style has loaded it is kept and drawn once it has.
+    func submit(_ states: [MarkerState]) {
+        if styleGate.isReady { refreshTileLayerIfNeeded() }
+        styleGate.submit(states)
+    }
+
+    /// The tile server may have been restarted on another port: called on
+    /// every content, as the list itself only comes when it changes.
+    func refreshTilesIfServerMoved() {
+        if styleGate.isReady { refreshTileLayerIfNeeded() }
     }
 
     func getMarkerState(for id: String) -> MarkerState? {
@@ -389,18 +339,6 @@ final class MapboxMarkerController: AbstractMarkerController<Feature, MapboxMark
         MapboxOverlayStacking.add(layer, OverlayStackKey(.marker), to: mapboxMap)
     }
 
-    private func subscribeToMarker(_ state: MarkerState) {
-        guard markerSubscriptions[state.id] == nil else { return }
-        markerSubscriptions[state.id] = state.onChange { [weak self] in
-            guard let self, self.markerStatesById[state.id] != nil else { return }
-            Task { [weak self] in
-                guard let self else { return }
-                await self.update(state: state)
-                self.onUpdateInfoBubble(state.id)
-            }
-        }
-    }
-
     /// The markers tiled while the style loaded are on the map now that their
     /// tile layer is. Those removed or drawn natively since are not reported
     /// here (a native one was reported when it was drawn).
@@ -414,9 +352,6 @@ final class MapboxMarkerController: AbstractMarkerController<Feature, MapboxMark
     func unbind() {
         tiledAwaitingStyle.removeAll()
         mapView?.gestures.options.panEnabled = panEnabledBeforeDrag ?? true; panEnabledBeforeDrag = nil
-        markerSubscriptions.values.forEach { $0.cancel() }
-        markerSubscriptions.removeAll()
-        markerStatesById.removeAll()
         styleGate.reset()
         if let routeId = tileRouteId {
             TileServerRegistry.get().unregister(routeId: routeId)
