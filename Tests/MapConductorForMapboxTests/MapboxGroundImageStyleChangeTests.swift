@@ -79,7 +79,7 @@ final class MapboxGroundImageStyleChangeTests: XCTestCase {
         let controller = MapboxGroundImageController(mapView: mapView)
         await load(styleURLs[0])
         controller.onStyleLoaded(mapView.mapboxMap)
-        controller.syncGroundImages([groundImage()])
+        controller.submit([groundImage().state])
         XCTAssertTrue(hasGroundImage(), "drawn in the first style")
 
         await load(styleURLs[1])
@@ -89,7 +89,7 @@ final class MapboxGroundImageStyleChangeTests: XCTestCase {
 
         // The host hands the same overlays over again after a reload; that has to
         // leave the image in place rather than treat it as already handled.
-        controller.syncGroundImages([groundImage()])
+        controller.submit([groundImage().state])
         XCTAssertTrue(hasGroundImage())
         controller.unbind()
     }
@@ -98,7 +98,7 @@ final class MapboxGroundImageStyleChangeTests: XCTestCase {
         let controller = MapboxGroundImageController(mapView: mapView)
         await load(styleURLs[0])
         controller.onStyleLoaded(mapView.mapboxMap)
-        controller.syncGroundImages([groundImage()])
+        controller.submit([groundImage().state])
 
         controller.onStyleLoaded(mapView.mapboxMap)
         XCTAssertTrue(hasGroundImage(), "a second notice for the same style leaves the image drawn")
@@ -109,11 +109,11 @@ final class MapboxGroundImageStyleChangeTests: XCTestCase {
         let controller = MapboxGroundImageController(mapView: mapView)
         await load(styleURLs[0])
         controller.onStyleLoaded(mapView.mapboxMap)
-        controller.syncGroundImages([groundImage()])
+        controller.submit([groundImage().state])
 
         await load(styleURLs[1])
         controller.onStyleLoaded(mapView.mapboxMap)
-        controller.syncGroundImages([])
+        controller.submit([])
         XCTAssertFalse(hasGroundImage(), "the recreated image is the one that gets removed")
         controller.unbind()
     }

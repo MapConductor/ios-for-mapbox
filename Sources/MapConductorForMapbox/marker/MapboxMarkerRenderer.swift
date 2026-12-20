@@ -27,7 +27,7 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
     /// When set, drop/bounce animations run on the screen-space overlay layer
     /// (projection-independent: correct on tilted/rotated/globe views); the
     /// native feature stays hidden (isHidden property) for the duration.
-    var animationOverlay: MarkerAnimationOverlayCoordinator?
+    var animationOverlay: (any MarkerAnimationOverlayHost)?
 
     init(mapView: MapView?, markerManager: MarkerManager<Feature>, markerLayer: MarkerLayer) {
         self.mapView = mapView

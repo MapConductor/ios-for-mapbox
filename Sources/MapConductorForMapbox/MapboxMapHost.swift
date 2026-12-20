@@ -116,7 +116,8 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
     private var circleController: MapboxCircleController?
     private var groundImageController: MapboxGroundImageController?
     private var rasterController: MapboxRasterLayerController?
-    private var infoBubbleController: InfoBubbleController?
+    private var infoBubbleCoordinator: InfoBubbleOverlayCoordinator?
+    private var markerAnimationCoordinator: MarkerAnimationOverlayCoordinator?
     private var binder: MapViewBinder?
     private lazy var strategyManager = StrategyMarkerManager<Feature, MapboxMarkerRenderer>(
         makeRenderer: { [weak self] strategy in
@@ -193,7 +194,7 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
         state.setMapViewHolder(controller.typedHolder)
 
         let markerController = MapboxMarkerController(mapView: mapView) { [weak self] id in
-            self?.infoBubbleController?.updateInfoBubblePosition(for: id)
+            self?.infoBubbleCoordinator?.updateInfoBubblePosition(for: id)
         }
         self.markerController = markerController
 
@@ -255,24 +256,30 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
 
         let binder = MapViewBinder()
         self.binder = binder
-        // GroundImage is not a core GroundImageController subclass on Mapbox,
-        // so it stays on its own sync path (below), not the collector.
-        binder.bindOverlays(
-            circles: OverlaySink(circleController),
-            polylines: OverlaySink(polylineController),
-            polygons: OverlaySink(polygonController),
-            rasterLayers: OverlaySink(rasterController)
-        )
-        let infoBubbleController = InfoBubbleController(
-            mapView: mapView,
+        // The same bubbles as every other provider (core's coordinator). Mapbox
+        // had a copy of its own that had drifted: no projection gate, and new
+        // bubbles shown at the container's origin before their first layout.
+        let infoBubbleCoordinator = InfoBubbleOverlayCoordinator(
             container: infoBubbleContainer,
-            markerController: markerController
+            project: { [weak mapView] point in
+                guard let mapView else { return nil }
+                let coordinate = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+                return mapView.mapboxMap.point(for: coordinate)
+            },
+            projectionGate: screenProjectionGate(feature: "InfoBubble"),
+            resolveMarkerStateForIcon: { [weak markerController] id, bubbleMarker in
+                markerController?.getMarkerState(for: id) ?? bubbleMarker
+            },
+            iconMetrics: { [weak markerController] markerState in
+                let icon = markerController?.getIcon(for: markerState) ?? (markerState.icon ?? DefaultMarkerIcon()).toBitmapIcon()
+                return MarkerIconMetrics(size: icon.size, anchor: icon.anchor, infoAnchor: icon.infoAnchor)
+            }
         )
-        self.infoBubbleController = infoBubbleController
+        self.infoBubbleCoordinator = infoBubbleCoordinator
 
         // Screen-space marker animation layer: shares the info-bubble
         // container (inserted below the bubbles) and the map projection.
-        markerController.renderer.animationOverlay = MarkerAnimationOverlayCoordinator(
+        markerAnimationCoordinator = MarkerAnimationOverlayCoordinator(
             container: infoBubbleContainer,
             project: { [weak mapView] point in
                 guard let mapView else { return nil }
@@ -280,7 +287,24 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
                 let p = mapView.mapboxMap.point(for: coordinate)
                 return (p.x.isFinite && p.y.isFinite) ? p : nil
             },
-            projectionGate: screenProjectionGate(feature: "marker animation overlay")
+            projectionGate: screenProjectionGate(feature: "marker animation overlay"),
+            store: binder.scope.markerAnimations
+        )
+        binder.bindOverlays(
+            markers: OverlaySink(
+                add: { [weak markerController] in markerController?.submit($0) },
+                update: { [weak markerController] in await markerController?.update(state: $0) }
+            ),
+            circles: OverlaySink(circleController),
+            polylines: OverlaySink(polylineController),
+            polygons: OverlaySink(polygonController),
+            groundImages: OverlaySink(
+                add: { [weak groundImageController] in groundImageController?.submit($0) },
+                update: { [weak groundImageController] in groundImageController?.update(state: $0) }
+            ),
+            rasterLayers: OverlaySink(rasterController),
+            infoBubbles: infoBubbleCoordinator,
+            markerAnimations: { [weak markerController] in markerController?.renderer.animationOverlay = $0 }
         )
 
         // Subscribe to style loaded.
@@ -382,8 +406,12 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
         controller?.destroy()
         state.setController(nil)
         state.setMapViewHolder(nil)
-        markerController?.renderer.animationOverlay?.unbind()
-        markerController?.renderer.animationOverlay = nil
+        // Finishes the running marker animations and takes the bubbles off.
+        binder?.unbindOverlays()
+        binder = nil
+        markerAnimationCoordinator?.unbind()
+        markerAnimationCoordinator = nil
+        infoBubbleCoordinator = nil
         styleLoadedObserver?.cancel()
         styleLoadedObserver = nil
         cameraChangedObserver?.cancel()
@@ -405,10 +433,6 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
         groundImageController = nil
         rasterController?.unbind()
         rasterController = nil
-        infoBubbleController?.unbind()
-        infoBubbleController = nil
-        binder?.unbindOverlays()
-        binder = nil
         strategyManager.clear()
         isStyleLoaded = false
     }
@@ -422,14 +446,12 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
             polylineController?.setCurrentCameraPosition(camera)
             circleController?.setCurrentCameraPosition(camera)
         }
-        infoBubbleController?.syncInfoBubbles(content.infoBubbles)
-        markerController?.tilingOptions = content.markerTilingOptions
-        let hostContent = binder?.apply(content)
-        markerController?.syncMarkers(hostContent?.markers ?? content.markers)
-        groundImageController?.syncGroundImages(content.groundImages)
+        binder?.apply(content)
+        markerController?.tilingOptions = binder?.scope.markerTilingOptions ?? .Default
+        markerController?.refreshTilesIfServerMoved()
         polygonController?.tiler?.refreshIfServerMoved()
-        if polylineController?.tiler?.setOptions(content.polylineTilingOptions) == true { binder?.scope.polylineCollector.flush() }
-        if circleController?.tiler?.setOptions(content.circleTilingOptions) == true { binder?.scope.circleCollector.flush() }
+        if polylineController?.tiler?.setOptions(binder?.scope.polylineTilingOptions ?? .Default) == true { binder?.scope.polylineCollector.flush() }
+        if circleController?.tiler?.setOptions(binder?.scope.circleTilingOptions ?? .Default) == true { binder?.scope.circleCollector.flush() }
         polylineController?.tiler?.refreshIfServerMoved()
         circleController?.tiler?.refreshIfServerMoved()
         for handler in content.polygonSyncHandlers {
@@ -438,7 +460,7 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
                 await hullController?.add(data: states)
             }
         }
-        infoBubbleController?.updateAllLayouts()
+        infoBubbleCoordinator?.updateAllLayouts()
     }
 
     // MARK: - Style loaded
@@ -538,7 +560,7 @@ public final class MapboxMapHost: MapViewCoordinatorBase<MapboxViewState> {
     // MARK: - Helpers
 
     public func updateInfoBubbleLayouts() {
-        infoBubbleController?.updateAllLayouts()
+        infoBubbleCoordinator?.updateAllLayouts()
     }
 
     /// 4 隅の逆投影は全プロバイダ共通なのでコアの ``buildVisibleRegion`` を使う。
