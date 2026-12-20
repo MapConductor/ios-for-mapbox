@@ -94,11 +94,15 @@ private struct MapboxMapViewRepresentable: UIViewRepresentable {
         MapboxMapHost(state: state, projection: projection, handlers: handlers)
     }
 
-    func makeUIView(context: Context) -> MapView {
-        context.coordinator.makeMapView(cameraRestriction: cameraRestriction, content: content)
+    func makeUIView(context: Context) -> MapHostView<MapView> {
+        // The bubbles go over the map as a sibling, not inside it: see MapHostView.
+        MapHostView(
+            map: context.coordinator.makeMapView(cameraRestriction: cameraRestriction, content: content),
+            coordinator: context.coordinator
+        )
     }
 
-    func updateUIView(_ uiView: MapView, context: Context) {
+    func updateUIView(_ uiView: MapHostView<MapView>, context: Context) {
         // Every evaluation of the app's `body` lands here; most calls do
         // nothing. See `MapViewStyleHost.apply`.
         context.coordinator.applyStyle(style, onDiagnostics: onStyleDiagnostics)
@@ -107,7 +111,7 @@ private struct MapboxMapViewRepresentable: UIViewRepresentable {
         context.coordinator.updateInfoBubbleLayouts()
     }
 
-    static func dismantleUIView(_ uiView: MapView, coordinator: MapboxMapHost) {
+    static func dismantleUIView(_ uiView: MapHostView<MapView>, coordinator: MapboxMapHost) {
         coordinator.disposeStyle()
         coordinator.unbind()
     }
