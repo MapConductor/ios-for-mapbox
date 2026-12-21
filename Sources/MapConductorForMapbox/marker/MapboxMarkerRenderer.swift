@@ -15,6 +15,8 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
 
     let markerLayer: MarkerLayer
     private let markerManager: MarkerManager<Feature>
+    /// The overlay runs of each marker's animations: the latest one shows the marker.
+    private let animationRuns = MarkerAnimationRuns()
     private let defaultMarkerIcon: BitmapIcon = DefaultMarkerIcon().toBitmapIcon()
 
     private var iconNameByMarkerId: [String: String] = [:]
@@ -115,25 +117,24 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
             }
             animateStartListener?(entity.state)
             let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            overlay.start(MarkerAnimationOverlayEntry(
-                id: entity.state.id,
+            let id = entity.state.id
+            animationRuns.play(
+                on: overlay,
                 state: entity.state,
                 icon: icon,
                 animation: animation,
                 duration: animation == .Bounce ? 2.0 : 0.3,
-                onFinished: { [weak self] in
-                    if let self,
-                       var e = self.markerManager.getEntity(entity.state.id),
-                       var feature = e.marker {
-                        feature.properties?[MarkerLayer.Prop.isHidden] = .number(0)
-                        e.marker = feature
-                        self.markerManager.updateEntity(e)
-                    }
-                    entity.state.animate(nil)
-                    self?.animateEndListener?(entity.state)
+                // Hidden above, through the marker manager (Feature is a value).
+                hide: {},
+                show: { [weak self] in
+                    guard let self, var e = self.markerManager.getEntity(id), var feature = e.marker else { return }
+                    feature.properties?[MarkerLayer.Prop.isHidden] = .number(0)
+                    e.marker = feature
+                    self.markerManager.updateEntity(e)
                     Task { @MainActor [weak self] in await self?.onPostProcess() }
-                }
-            ))
+                },
+                ended: { [weak self] in self?.animateEndListener?(entity.state) }
+            )
             return
         }
 
