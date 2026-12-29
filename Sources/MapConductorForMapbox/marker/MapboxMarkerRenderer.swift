@@ -5,9 +5,7 @@ import MapboxMaps
 import UIKit
 
 @MainActor
-final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrderFrameReceiver {
-    typealias ActualMarker = Feature
-
+final class MapboxMarkerRenderer: AbstractMarkerOverlayRenderer<Feature>, MarkerDrawOrderFrameReceiver {
     private weak var mapView: MapView?
     /// 重なり順を出すときの地図の向き（``MarkerDrawOrder``）。回すとコントローラが差し替える。
     private var drawOrderFrame: MarkerDrawOrder.Frame = .northUp
@@ -15,26 +13,17 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
 
     let markerLayer: MarkerLayer
     private let markerManager: MarkerManager<Feature>
-    /// The overlay runs of each marker's animations: the latest one shows the marker.
-    private let animationRuns = MarkerAnimationRuns()
     private let defaultMarkerIcon: BitmapIcon = DefaultMarkerIcon().toBitmapIcon()
 
     private var iconNameByMarkerId: [String: String] = [:]
     private var lastBitmapIconByMarkerId: [String: BitmapIcon] = [:]
     private var markerAnimationRunners: [String: MarkerAnimationRunner] = [:]
 
-    var animateStartListener: OnMarkerEventHandler?
-    var animateEndListener: OnMarkerEventHandler?
-
-    /// When set, drop/bounce animations run on the screen-space overlay layer
-    /// (projection-independent: correct on tilted/rotated/globe views); the
-    /// native feature stays hidden (isHidden property) for the duration.
-    var animationOverlay: (any MarkerAnimationOverlayHost)?
-
     init(mapView: MapView?, markerManager: MarkerManager<Feature>, markerLayer: MarkerLayer) {
         self.mapView = mapView
         self.markerManager = markerManager
         self.markerLayer = markerLayer
+        super.init()
     }
 
     func onStyleLoaded(_ mapboxMap: MapboxMap) {
@@ -63,7 +52,7 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         }
     }
 
-    func unbind() {
+    override func unbind() {
         guard let mapboxMap else { return }
         markerLayer.remove(from: mapboxMap)
         markerAnimationRunners.values.forEach { $0.stop() }
@@ -75,11 +64,11 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
 
     // MARK: - MarkerOverlayRendererProtocol
 
-    func onAdd(data: [MarkerOverlayAddParams]) async -> [Feature?] {
+    override func onAdd(data: [MarkerOverlayAddParams]) async -> [Feature?] {
         data.map { params in makeFeature(for: params.state, bitmapIcon: params.bitmapIcon) }
     }
 
-    func onChange(data: [MarkerOverlayChangeParams<Feature>]) async -> [Feature?] {
+    override func onChange(data: [MarkerOverlayChangeParams<Feature>]) async -> [Feature?] {
         data.map { params in
             var feature = params.prev.marker ?? makeFeature(for: params.current.state, bitmapIcon: params.bitmapIcon)
             updateFeature(&feature, state: params.current.state, bitmapIcon: params.bitmapIcon)
@@ -87,7 +76,7 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         }
     }
 
-    func onRemove(data: [MarkerEntity<Feature>]) async {
+    override func onRemove(data: [MarkerEntity<Feature>]) async {
         guard let mapboxMap else { return }
         for entity in data {
             markerAnimationRunners[entity.state.id]?.stop()
@@ -99,7 +88,7 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         }
     }
 
-    func onAnimate(entity: MarkerEntity<Feature>) async {
+    override func onAnimate(entity: MarkerEntity<Feature>) async {
         guard markerAnimationRunners[entity.state.id] == nil else { return }
         guard let animation = entity.state.getAnimation() else { return }
         guard let mapView else { return }
@@ -108,33 +97,12 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         // Projection-independent, so tilt/rotation/globe views stay correct.
         // Hide the native feature at its target for the duration; reveal it
         // when the overlay finishes.
-        if let overlay = animationOverlay {
-            if var e = markerManager.getEntity(entity.state.id), var feature = e.marker {
-                feature.properties?[MarkerLayer.Prop.isHidden] = .number(1)
-                e.marker = feature
-                markerManager.updateEntity(e)
-                await onPostProcess()
-            }
-            animateStartListener?(entity.state)
-            let icon = (entity.state.icon ?? DefaultMarkerIcon()).toBitmapIcon()
-            let id = entity.state.id
-            animationRuns.play(
-                on: overlay,
-                state: entity.state,
-                icon: icon,
-                animation: animation,
-                duration: animation == .Bounce ? 2.0 : 0.3,
-                // Hidden above, through the marker manager (Feature is a value).
-                hide: {},
-                show: { [weak self] in
-                    guard let self, var e = self.markerManager.getEntity(id), var feature = e.marker else { return }
-                    feature.properties?[MarkerLayer.Prop.isHidden] = .number(0)
-                    e.marker = feature
-                    self.markerManager.updateEntity(e)
-                    Task { @MainActor [weak self] in await self?.onPostProcess() }
-                },
-                ended: { [weak self] in self?.animateEndListener?(entity.state) }
-            )
+        if animationOverlay != nil {
+            // Hidden in the source before the overlay shows the image, so the
+            // two are never drawn together.
+            setMarkerVisible(entity, visible: false)
+            await onPostProcess()
+            animateOnOverlay(entity: entity)
             return
         }
 
@@ -198,7 +166,19 @@ final class MapboxMarkerRenderer: MarkerOverlayRendererProtocol, MarkerDrawOrder
         runner.start()
     }
 
-    func onPostProcess() async {
+    /// Through the marker manager: a Feature is a value. Shown again by the
+    /// next source update.
+    override func setMarkerVisible(_ entity: MarkerEntity<Feature>, visible: Bool) {
+        guard var e = markerManager.getEntity(entity.state.id), var feature = e.marker else { return }
+        feature.properties?[MarkerLayer.Prop.isHidden] = .number(visible ? 0 : 1)
+        e.marker = feature
+        markerManager.updateEntity(e)
+        if visible {
+            Task { @MainActor [weak self] in await self?.onPostProcess() }
+        }
+    }
+
+    override func onPostProcess() async {
         guard let mapboxMap else { return }
         let features = markerManager.allEntities().compactMap { entity -> Feature? in
             guard let feature = entity.marker else { return nil }
